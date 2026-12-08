@@ -36,7 +36,9 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "deploy:android": "eas build --platform android --profile production"
+    "deploy:android": "eas build --platform android --profile production",
+    "deploy:ios": "eas build --platform ios --profile production",
+    "submit:ios": "eas submit --platform ios"
   },
   "private": true
 }
