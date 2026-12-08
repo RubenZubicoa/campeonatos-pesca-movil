@@ -64,6 +64,26 @@ export type Captura = {
   fechaHora: string
 }
 
+export type Control = {
+  id: string
+  mangaId: string
+  participanteId: string
+  control: string
+  tramo: string
+}
+
+export type AsignacionManga = {
+  participanteId: string
+  tramoId: string
+  sectorId: string
+  turno: 1 | 2
+}
+
+export type MangaResumen = {
+  id: string
+  asignaciones: AsignacionManga[]
+}
+
 export type Clasificacion = {
   mangas: {
     id: string

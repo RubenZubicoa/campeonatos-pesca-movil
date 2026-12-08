@@ -1,6 +1,6 @@
 import Constants from 'expo-constants'
 import { Platform } from 'react-native'
-import type { Acceso, Captura, Clasificacion, Escenario } from './types'
+import type { Acceso, Captura, Clasificacion, Control, Escenario, MangaResumen } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -34,6 +34,17 @@ export function obtenerEscenario(campeonatoId: string) {
 
 export function obtenerClasificacion(campeonatoId: string) {
   return pedir<Clasificacion>(`/api/campeonatos/${campeonatoId}/clasificacion`)
+}
+
+export function listarControles(campeonatoId: string, mangaId?: string) {
+  const params = new URLSearchParams()
+  if (mangaId) params.set('mangaId', mangaId)
+  const consulta = params.toString()
+  return pedir<Control[]>(`/api/campeonatos/${campeonatoId}/controls${consulta ? `?${consulta}` : ''}`)
+}
+
+export function listarMangas(campeonatoId: string) {
+  return pedir<MangaResumen[]>(`/api/campeonatos/${campeonatoId}/mangas`)
 }
 
 export function listarCapturas(campeonatoId: string, filtro: { participanteId: string; mangaId: string }) {

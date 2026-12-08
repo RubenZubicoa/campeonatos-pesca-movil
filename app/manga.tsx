@@ -13,8 +13,9 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import * as ImagePicker from 'expo-image-picker'
-import { crearCaptura, listarCapturas } from '@/src/api'
+import { crearCaptura, listarCapturas, listarControles, listarMangas, obtenerClasificacion, obtenerEscenario } from '@/src/api'
 import { Aviso, Boton, Campo, Kicker, Tarjeta, Texto, Titulo } from '@/src/components/ui'
+import { controlesDelParticipante, nombresDeClasificacion, type ControlesDelParticipante, type PersonaControl } from '@/src/controles'
 import { fechaHoraLocal, rangoDeTurno, textoFechaHora, textoRango } from '@/src/fecha'
 import { fotosDe, guardarFoto } from '@/src/fotos'
 import { useSesion } from '@/src/sesion'
@@ -29,6 +30,9 @@ export default function MangaScreen() {
   const [fotoPendiente, setFotoPendiente] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [guardando, setGuardando] = useState(false)
+  const [controles, setControles] = useState<ControlesDelParticipante | null>(null)
+  const [cargandoControles, setCargandoControles] = useState(true)
+  const [errorControles, setErrorControles] = useState('')
 
   const manga = acceso?.mangas.find((item) => item.id === mangaActivaId) ?? null
 
@@ -52,6 +56,45 @@ export default function MangaScreen() {
     }
   }, [acceso, manga])
 
+  useEffect(() => {
+    if (!acceso || !manga) return
+    let activo = true
+    setCargandoControles(true)
+    Promise.all([
+      listarControles(acceso.campeonato.id, manga.id),
+      listarMangas(acceso.campeonato.id),
+      obtenerEscenario(acceso.campeonato.id),
+      obtenerClasificacion(acceso.campeonato.id),
+    ])
+      .then(([lista, mangas, escenario, clasificacion]) => {
+        if (!activo) return
+        const asignaciones = mangas.find((item) => item.id === manga.id)?.asignaciones ?? []
+        setControles(
+          controlesDelParticipante({
+            participanteId: acceso.participante.id,
+            tramo: manga.asignacion.tramo,
+            turno: manga.asignacion.turno,
+            controles: lista,
+            asignaciones,
+            tramos: escenario.tramos,
+            nombres: nombresDeClasificacion(clasificacion),
+          }),
+        )
+        setErrorControles('')
+      })
+      .catch((causa: unknown) => {
+        if (!activo) return
+        setControles(null)
+        setErrorControles(causa instanceof Error ? causa.message : 'No se han podido cargar los controles.')
+      })
+      .finally(() => {
+        if (activo) setCargandoControles(false)
+      })
+    return () => {
+      activo = false
+    }
+  }, [acceso, manga])
+
   if (!listo) return null
   if (!acceso) return <Redirect href="/" />
   if (!manga || mangasCerradas.includes(manga.id)) return <Redirect href="/campeonato" />
@@ -59,6 +102,13 @@ export default function MangaScreen() {
   const sesion = acceso
   const mangaActiva = manga
   const rango = rangoDeTurno(mangaActiva)
+  const otroTurno: 1 | 2 = mangaActiva.asignacion.turno === 1 ? 2 : 1
+  const rangoControl = mangaActiva.rangos[otroTurno - 1]
+  const franjaControl = rangoControl
+    ? `${otroTurno === 1 ? 'Primera' : 'Segunda'} franja · ${textoRango(rangoControl.inicio, rangoControl.fin)}`
+    : otroTurno === 1
+      ? 'Primera franja'
+      : 'Segunda franja'
 
   async function elegirFoto() {
     if (Platform.OS === 'web') {
@@ -149,6 +199,43 @@ export default function MangaScreen() {
             </Texto>
           </View>
 
+          <Tarjeta estilo={estilos.controles}>
+            <Text style={estilos.bloque}>Controles</Text>
+            {cargandoControles ? (
+              <Texto suave>Cargando quién controla y a quién tienes que controlar…</Texto>
+            ) : errorControles ? (
+              <Aviso>{errorControles}</Aviso>
+            ) : !controles?.publicados ? (
+              <Texto suave>La organización todavía no ha asignado los controles de esta manga.</Texto>
+            ) : (
+              <>
+                <BloqueControl
+                  titulo="Te controla"
+                  personas={controles.teControlan}
+                  vacio="Nadie tiene asignado el control de tu tramo."
+                  detalle={(persona) => `Pesca el tramo ${persona.tramo}`}
+                  ayuda={
+                    controles.teControlan.length > 1
+                      ? 'Durante tu turno, controlan el tramo en el que estás pescando.'
+                      : 'Durante tu turno, controla el tramo en el que estás pescando.'
+                  }
+                />
+                <View style={estilos.separador} />
+                <BloqueControl
+                  titulo="Tienes que controlar"
+                  personas={controles.controlas}
+                  vacio={
+                    controles.tramoControlado
+                      ? `Tramo ${controles.tramoControlado}. No figura quién lo pesca en la otra franja.`
+                      : 'Todavía no tienes un tramo asignado para controlar.'
+                  }
+                  detalle={(persona) => `Tramo ${persona.tramo}`}
+                  ayuda={franjaControl}
+                />
+              </>
+            )}
+          </Tarjeta>
+
           <Tarjeta estilo={estilos.formulario}>
             <Text style={estilos.bloque}>Registrar captura</Text>
             <Texto suave>Solo tienes que indicar los centímetros. La fecha y la hora se guardan solas.</Texto>
@@ -205,6 +292,37 @@ export default function MangaScreen() {
   )
 }
 
+function BloqueControl({
+  titulo,
+  personas,
+  vacio,
+  detalle,
+  ayuda,
+}: {
+  titulo: string
+  personas: PersonaControl[]
+  vacio: string
+  detalle: (persona: PersonaControl) => string
+  ayuda: string
+}) {
+  return (
+    <View style={estilos.grupo}>
+      <Text style={estilos.etiqueta}>{titulo}</Text>
+      {personas.length === 0 ? (
+        <Texto suave>{vacio}</Texto>
+      ) : (
+        personas.map((persona) => (
+          <View key={persona.participanteId} style={estilos.persona}>
+            <Text style={estilos.nombreControl}>{persona.nombre}</Text>
+            <Texto suave>{detalle(persona)}</Texto>
+          </View>
+        ))
+      )}
+      {personas.length > 0 && <Texto suave>{ayuda}</Texto>}
+    </View>
+  )
+}
+
 const estilos = StyleSheet.create({
   fondo: {
     flex: 1,
@@ -227,6 +345,32 @@ const estilos = StyleSheet.create({
   },
   formulario: {
     gap: 12,
+  },
+  controles: {
+    gap: 14,
+  },
+  grupo: {
+    gap: 8,
+  },
+  etiqueta: {
+    color: colores.oroClaro,
+    fontFamily: 'Montserrat_700Bold',
+    fontSize: 12,
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+  },
+  persona: {
+    gap: 2,
+  },
+  nombreControl: {
+    color: colores.texto,
+    fontFamily: 'Montserrat_600SemiBold',
+    fontSize: 18,
+    lineHeight: 24,
+  },
+  separador: {
+    height: 1,
+    backgroundColor: colores.linea,
   },
   bloque: {
     color: colores.texto,

@@ -2,9 +2,10 @@ import { Redirect, router } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { obtenerClasificacion, obtenerEscenario } from '@/src/api'
+import { listarControles, listarMangas, obtenerClasificacion, obtenerEscenario } from '@/src/api'
 import { Logo } from '@/src/components/Logo'
 import { Aviso, Boton, Chip, Tarjeta, Texto, Titulo } from '@/src/components/ui'
+import { controlesDelParticipante, nombresDeClasificacion, type ControlesDelParticipante } from '@/src/controles'
 import { mangaEnCurso, rangoDeTurno, textoRango } from '@/src/fecha'
 import { useSesion } from '@/src/sesion'
 import { colores, radios } from '@/src/theme'
@@ -12,23 +13,49 @@ import type { Clasificacion, Escenario, MangaAcceso } from '@/src/types'
 
 type Seccion = 'mangas' | 'escenario' | 'clasificacion'
 
+const mostrarClasificacion = false
+
 export default function CampeonatoScreen() {
   const { listo, acceso, mangaActivaId, mangasCerradas, recargar, salir, iniciarManga } = useSesion()
   const [seccion, setSeccion] = useState<Seccion>('mangas')
   const [escenario, setEscenario] = useState<Escenario>({ sectores: [], tramos: [] })
   const [clasificacion, setClasificacion] = useState<Clasificacion>({ mangas: [], final: [] })
+  const [controlesPorManga, setControlesPorManga] = useState<Record<string, ControlesDelParticipante>>({})
+  const [controlesListos, setControlesListos] = useState(false)
   const [error, setError] = useState('')
   const [refrescando, setRefrescando] = useState(false)
 
   const cargar = useCallback(async () => {
     if (!acceso) return
-    const [escenarioCargado, clasificacionCargada] = await Promise.all([
+    const [escenarioCargado, clasificacionCargada, controles, mangas] = await Promise.all([
       obtenerEscenario(acceso.campeonato.id),
       obtenerClasificacion(acceso.campeonato.id),
+      listarControles(acceso.campeonato.id),
+      listarMangas(acceso.campeonato.id),
     ])
+    const nombres = nombresDeClasificacion(clasificacionCargada)
+    const porManga: Record<string, ControlesDelParticipante> = {}
+    for (const manga of acceso.mangas) {
+      porManga[manga.id] = controlesDelParticipante({
+        participanteId: acceso.participante.id,
+        tramo: manga.asignacion.tramo,
+        turno: manga.asignacion.turno,
+        controles: controles.filter((control) => control.mangaId === manga.id),
+        asignaciones: mangas.find((item) => item.id === manga.id)?.asignaciones ?? [],
+        tramos: escenarioCargado.tramos,
+        nombres,
+      })
+    }
     setEscenario(escenarioCargado)
     setClasificacion(clasificacionCargada)
+    setControlesPorManga(porManga)
+    setControlesListos(true)
   }, [acceso])
+
+  useEffect(() => {
+    setControlesListos(false)
+    setControlesPorManga({})
+  }, [acceso?.participante.id])
 
   useEffect(() => {
     if (!acceso) return
@@ -90,7 +117,9 @@ export default function CampeonatoScreen() {
         <View style={estilos.chips}>
           <Chip titulo="Mangas" activo={seccion === 'mangas'} onPress={() => setSeccion('mangas')} />
           <Chip titulo="Escenario" activo={seccion === 'escenario'} onPress={() => setSeccion('escenario')} />
-          <Chip titulo="Clasificación" activo={seccion === 'clasificacion'} onPress={() => setSeccion('clasificacion')} />
+          {mostrarClasificacion && (
+            <Chip titulo="Clasificación" activo={seccion === 'clasificacion'} onPress={() => setSeccion('clasificacion')} />
+          )}
         </View>
 
         <Aviso>{error}</Aviso>
@@ -100,11 +129,13 @@ export default function CampeonatoScreen() {
             mangas={acceso.mangas}
             mangaActivaId={mangaActivaId}
             mangasCerradas={mangasCerradas}
+            controlesPorManga={controlesPorManga}
+            controlesListos={controlesListos}
             onIniciar={empezar}
           />
         )}
         {seccion === 'escenario' && <VistaEscenario escenario={escenario} mangas={acceso.mangas} />}
-        {seccion === 'clasificacion' && (
+        {mostrarClasificacion && seccion === 'clasificacion' && (
           <VistaClasificacion clasificacion={clasificacion} participanteId={acceso.participante.id} />
         )}
 
@@ -120,11 +151,15 @@ function ListaMangas({
   mangas,
   mangaActivaId,
   mangasCerradas,
+  controlesPorManga,
+  controlesListos,
   onIniciar,
 }: {
   mangas: MangaAcceso[]
   mangaActivaId: string | null
   mangasCerradas: string[]
+  controlesPorManga: Record<string, ControlesDelParticipante>
+  controlesListos: boolean
   onIniciar: (manga: MangaAcceso) => void
 }) {
   if (mangas.length === 0) {
@@ -158,6 +193,7 @@ function ListaMangas({
             <Texto>
               {manga.asignacion.sector ?? 'Sector'} · {manga.asignacion.tramo ?? 'Tramo'}
             </Texto>
+            <ResumenControl control={controlesPorManga[manga.id]} listo={controlesListos} />
             {cerrada ? (
               <Texto suave>Esta manga ya está cerrada y no se puede volver a abrir.</Texto>
             ) : activa ? (
@@ -168,6 +204,30 @@ function ListaMangas({
           </Tarjeta>
         )
       })}
+    </View>
+  )
+}
+
+function ResumenControl({ control, listo }: { control?: ControlesDelParticipante; listo: boolean }) {
+  if (!listo) {
+    return <Texto suave>Cargando controles…</Texto>
+  }
+  if (!control?.publicados) {
+    return <Texto suave>Todavía no hay controles asignados.</Texto>
+  }
+
+  const teControla = control.teControlan.map((persona) => persona.nombre).join(', ')
+  const controlas = control.controlas.map((persona) => `${persona.nombre} · tramo ${persona.tramo}`).join(', ')
+
+  return (
+    <View style={estilos.controles}>
+      <Text style={estilos.controlEtiqueta}>Te controla</Text>
+      <Texto>{teControla || 'Nadie tiene asignado el control de tu tramo.'}</Texto>
+      <Text style={estilos.controlEtiqueta}>Tienes que controlar</Text>
+      <Texto>
+        {controlas ||
+          (control.tramoControlado ? `Tramo ${control.tramoControlado}` : 'Todavía no tienes un tramo asignado.')}
+      </Texto>
     </View>
   )
 }
@@ -327,6 +387,21 @@ const estilos = StyleSheet.create({
   etiquetaCerrada: {
     color: colores.texto,
     backgroundColor: 'rgba(224, 122, 95, 0.35)',
+  },
+  controles: {
+    gap: 2,
+    marginTop: 4,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: colores.linea,
+  },
+  controlEtiqueta: {
+    color: colores.oroClaro,
+    fontFamily: 'Montserrat_700Bold',
+    fontSize: 11,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    marginTop: 6,
   },
   tramo: {
     flexDirection: 'row',
