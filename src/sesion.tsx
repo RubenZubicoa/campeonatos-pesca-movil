@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { obtenerAcceso } from './api'
-import type { Acceso } from './types'
+import { actualizarManga, obtenerAcceso } from './api'
+import { posteriorA } from './fecha'
+import type { Acceso, MangaAcceso } from './types'
 
 const claveAcceso = 'thelake-id-acceso'
 const claveManga = 'thelake-manga-activa'
@@ -20,6 +21,8 @@ type ContextoSesion = {
   recargar: () => Promise<void>
   salir: () => Promise<void>
   iniciarManga: (mangaId: string) => Promise<void>
+  reanudarManga: (mangaId: string) => Promise<void>
+  salirDeManga: () => Promise<void>
   cerrarManga: () => Promise<void>
 }
 
@@ -42,11 +45,12 @@ export function SesionProvider({ children }: { children: ReactNode }) {
           if (mangaId) setMangaActivaId(mangaId)
           return
         }
-        const [datos, cerradas] = await Promise.all([obtenerAcceso(id), leerCerradas(id)])
+        const [datos, locales] = await Promise.all([obtenerAcceso(id), leerCerradas(id)])
         if (!activo) return
+        const cerradas = await sincronizarCerradas(id, datos, locales)
         setAcceso(datos)
         setMangasCerradas(cerradas)
-        setMangaActivaId(mangaId && !cerradas.includes(mangaId) ? mangaId : null)
+        setMangaActivaId(mangaId && !mangaBloqueada(datos, mangaId, cerradas) ? mangaId : null)
       })
       .catch((causa: unknown) => {
         if (activo) {
@@ -80,11 +84,12 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         setCargando(true)
         setError('')
         try {
-          const [datos, cerradas] = await Promise.all([obtenerAcceso(limpio), leerCerradas(limpio)])
+          const [datos, locales] = await Promise.all([obtenerAcceso(limpio), leerCerradas(limpio)])
+          const cerradas = await sincronizarCerradas(limpio, datos, locales)
           await AsyncStorage.setItem(claveAcceso, limpio)
           setAcceso(datos)
           setMangasCerradas(cerradas)
-          setMangaActivaId((actual) => (actual && cerradas.includes(actual) ? null : actual))
+          setMangaActivaId((actual) => (actual && mangaBloqueada(datos, actual, cerradas) ? null : actual))
         } catch (causa: unknown) {
           setAcceso(null)
           setError(causa instanceof Error ? causa.message : 'No se ha podido entrar con ese identificador.')
@@ -97,7 +102,10 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         const id = acceso?.participante.id
         if (!id) return
         const datos = await obtenerAcceso(id)
+        const cerradas = await sincronizarCerradas(id, datos, mangasCerradas)
         setAcceso(datos)
+        setMangasCerradas(cerradas)
+        setMangaActivaId((actual) => (actual && mangaBloqueada(datos, actual, cerradas) ? null : actual))
       },
       async salir() {
         await AsyncStorage.multiRemove([claveAcceso, claveManga])
@@ -107,19 +115,47 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         setError('')
       },
       async iniciarManga(mangaId) {
-        if (mangasCerradas.includes(mangaId)) {
-          throw new Error('Esta manga ya está cerrada.')
+        if (!acceso) throw new Error('No hay una sesión activa.')
+        const manga = buscarManga(acceso, mangaId)
+        if (mangaCerrada(manga, mangasCerradas)) {
+          throw new Error('Esta manga ya está cerrada y no se puede volver a abrir.')
+        }
+        if (!manga.openAt) {
+          const openAt = posteriorA(null)
+          const guardada = await actualizarManga(acceso.campeonato.id, mangaId, { openAt })
+          marcarManga(setAcceso, mangaId, { openAt: guardada.openAt ?? openAt, closeAt: null })
         }
         await AsyncStorage.setItem(claveManga, mangaId)
         setMangaActivaId(mangaId)
       },
+      async reanudarManga(mangaId) {
+        if (!acceso) throw new Error('No hay una sesión activa.')
+        const manga = buscarManga(acceso, mangaId)
+        if (mangaCerrada(manga, mangasCerradas)) {
+          throw new Error('Esta manga ya está cerrada y no se puede volver a abrir.')
+        }
+        if (!manga.openAt) {
+          throw new Error('Esta manga todavía no se ha iniciado.')
+        }
+        await AsyncStorage.setItem(claveManga, mangaId)
+        setMangaActivaId(mangaId)
+      },
+      async salirDeManga() {
+        await AsyncStorage.removeItem(claveManga)
+        setMangaActivaId(null)
+      },
       async cerrarManga() {
         const participanteId = acceso?.participante.id
-        if (mangaActivaId && participanteId) {
-          const siguiente = [...new Set([...mangasCerradas, mangaActivaId])]
-          await guardarCerradas(participanteId, siguiente)
-          setMangasCerradas(siguiente)
+        if (!acceso || !mangaActivaId || !participanteId) return
+        const manga = buscarManga(acceso, mangaActivaId)
+        if (!manga.closeAt) {
+          const closeAt = posteriorA(manga.openAt)
+          const guardada = await actualizarManga(acceso.campeonato.id, mangaActivaId, { closeAt })
+          marcarManga(setAcceso, mangaActivaId, { closeAt: guardada.closeAt ?? closeAt })
         }
+        const siguiente = [...new Set([...mangasCerradas, mangaActivaId])]
+        await guardarCerradas(participanteId, siguiente)
+        setMangasCerradas(siguiente)
         await AsyncStorage.removeItem(claveManga)
         setMangaActivaId(null)
       },
@@ -134,6 +170,44 @@ export function useSesion() {
   const contexto = useContext(Sesion)
   if (!contexto) throw new Error('useSesion tiene que usarse dentro de SesionProvider.')
   return contexto
+}
+
+function buscarManga(acceso: Acceso, mangaId: string) {
+  const manga = acceso.mangas.find((item) => item.id === mangaId)
+  if (!manga) throw new Error('No se ha encontrado la manga.')
+  return manga
+}
+
+function mangaCerrada(manga: MangaAcceso, cerradas: string[]) {
+  return Boolean(manga.closeAt) || cerradas.includes(manga.id)
+}
+
+function mangaBloqueada(acceso: Acceso, mangaId: string, cerradas: string[]) {
+  const manga = acceso.mangas.find((item) => item.id === mangaId)
+  return !manga || mangaCerrada(manga, cerradas)
+}
+
+async function sincronizarCerradas(participanteId: string, acceso: Acceso, actuales: string[]) {
+  const delServidor = acceso.mangas.filter((manga) => manga.closeAt).map((manga) => manga.id)
+  const siguiente = [...new Set([...actuales, ...delServidor])]
+  if (siguiente.length !== actuales.length || siguiente.some((id) => !actuales.includes(id))) {
+    await guardarCerradas(participanteId, siguiente)
+  }
+  return siguiente
+}
+
+function marcarManga(
+  actualizar: (valor: Acceso | null | ((actual: Acceso | null) => Acceso | null)) => void,
+  mangaId: string,
+  cambios: Partial<Pick<MangaAcceso, 'openAt' | 'closeAt'>>,
+) {
+  actualizar((actual) => {
+    if (!actual) return actual
+    return {
+      ...actual,
+      mangas: actual.mangas.map((manga) => (manga.id === mangaId ? { ...manga, ...cambios } : manga)),
+    }
+  })
 }
 
 async function leerCerradas(participanteId: string) {

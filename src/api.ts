@@ -47,6 +47,20 @@ export function listarMangas(campeonatoId: string) {
   return pedir<MangaResumen[]>(`/api/campeonatos/${campeonatoId}/mangas`)
 }
 
+export function actualizarManga(
+  campeonatoId: string,
+  mangaId: string,
+  cambios: { openAt?: string | null; closeAt?: string | null },
+) {
+  return pedir<{ openAt: string | null; closeAt: string | null }>(
+    `/api/campeonatos/${campeonatoId}/mangas/${mangaId}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(cambios),
+    },
+  )
+}
+
 export function listarCapturas(campeonatoId: string, filtro: { participanteId: string; mangaId: string }) {
   const params = new URLSearchParams(filtro)
   return pedir<Captura[]>(`/api/campeonatos/${campeonatoId}/capturas?${params}`)

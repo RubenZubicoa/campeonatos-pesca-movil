@@ -23,13 +23,14 @@ import { colores, radios } from '@/src/theme'
 import type { Captura } from '@/src/types'
 
 export default function MangaScreen() {
-  const { listo, acceso, mangaActivaId, mangasCerradas, cerrarManga } = useSesion()
+  const { listo, acceso, mangaActivaId, mangasCerradas, salirDeManga, cerrarManga } = useSesion()
   const [capturas, setCapturas] = useState<Captura[]>([])
   const [fotos, setFotos] = useState<Record<string, string>>({})
   const [centimetros, setCentimetros] = useState('')
   const [fotoPendiente, setFotoPendiente] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [guardando, setGuardando] = useState(false)
+  const [cerrando, setCerrando] = useState(false)
   const [controles, setControles] = useState<ControlesDelParticipante | null>(null)
   const [cargandoControles, setCargandoControles] = useState(true)
   const [errorControles, setErrorControles] = useState('')
@@ -97,7 +98,9 @@ export default function MangaScreen() {
 
   if (!listo) return null
   if (!acceso) return <Redirect href="/" />
-  if (!manga || mangasCerradas.includes(manga.id)) return <Redirect href="/campeonato" />
+  if (!manga || Boolean(manga.closeAt) || mangasCerradas.includes(manga.id)) {
+    return <Redirect href="/campeonato" />
+  }
 
   const sesion = acceso
   const mangaActiva = manga
@@ -179,9 +182,22 @@ export default function MangaScreen() {
     }
   }
 
-  async function terminar() {
-    await cerrarManga()
+  async function volver() {
+    await salirDeManga()
     router.replace('/campeonato')
+  }
+
+  async function terminar() {
+    setCerrando(true)
+    setError('')
+    try {
+      await cerrarManga()
+      router.replace('/campeonato')
+    } catch (causa: unknown) {
+      setError(causa instanceof Error ? causa.message : 'No se ha podido cerrar la manga.')
+    } finally {
+      setCerrando(false)
+    }
   }
 
   return (
@@ -284,8 +300,8 @@ export default function MangaScreen() {
             )}
           </View>
 
-          <Boton titulo="Ver campeonato" variante="secundario" onPress={() => router.replace('/campeonato')} />
-          <Boton titulo="Cerrar manga" variante="peligro" onPress={() => void terminar()} />
+          <Boton titulo="Ver campeonato" variante="secundario" onPress={() => void volver()} disabled={cerrando} />
+          <Boton titulo="Cerrar manga" variante="peligro" onPress={() => void terminar()} cargando={cerrando} />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

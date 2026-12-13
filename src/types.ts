@@ -29,6 +29,8 @@ export type MangaAcceso = {
   id: string
   nombre: string
   rangos: [RangoHorario, RangoHorario]
+  openAt: string | null
+  closeAt: string | null
   asignacion: AsignacionAcceso
 }
 

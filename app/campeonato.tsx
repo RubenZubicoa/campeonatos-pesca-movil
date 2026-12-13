@@ -16,7 +16,7 @@ type Seccion = 'mangas' | 'escenario' | 'clasificacion'
 const mostrarClasificacion = false
 
 export default function CampeonatoScreen() {
-  const { listo, acceso, mangaActivaId, mangasCerradas, recargar, salir, iniciarManga } = useSesion()
+  const { listo, acceso, mangaActivaId, mangasCerradas, recargar, salir, iniciarManga, reanudarManga } = useSesion()
   const [seccion, setSeccion] = useState<Seccion>('mangas')
   const [escenario, setEscenario] = useState<Escenario>({ sectores: [], tramos: [] })
   const [clasificacion, setClasificacion] = useState<Clasificacion>({ mangas: [], final: [] })
@@ -97,6 +97,15 @@ export default function CampeonatoScreen() {
     }
   }
 
+  async function reanudar(manga: MangaAcceso) {
+    try {
+      await reanudarManga(manga.id)
+      router.push('/manga')
+    } catch (causa: unknown) {
+      setError(causa instanceof Error ? causa.message : 'No se ha podido reanudar la manga.')
+    }
+  }
+
   return (
     <SafeAreaView style={estilos.fondo}>
       <ScrollView
@@ -132,6 +141,7 @@ export default function CampeonatoScreen() {
             controlesPorManga={controlesPorManga}
             controlesListos={controlesListos}
             onIniciar={empezar}
+            onReanudar={reanudar}
           />
         )}
         {seccion === 'escenario' && <VistaEscenario escenario={escenario} mangas={acceso.mangas} />}
@@ -154,6 +164,7 @@ function ListaMangas({
   controlesPorManga,
   controlesListos,
   onIniciar,
+  onReanudar,
 }: {
   mangas: MangaAcceso[]
   mangaActivaId: string | null
@@ -161,6 +172,7 @@ function ListaMangas({
   controlesPorManga: Record<string, ControlesDelParticipante>
   controlesListos: boolean
   onIniciar: (manga: MangaAcceso) => void
+  onReanudar: (manga: MangaAcceso) => void
 }) {
   if (mangas.length === 0) {
     return (
@@ -174,7 +186,8 @@ function ListaMangas({
     <View style={estilos.lista}>
       {mangas.map((manga) => {
         const rango = rangoDeTurno(manga)
-        const cerrada = mangasCerradas.includes(manga.id)
+        const cerrada = Boolean(manga.closeAt) || mangasCerradas.includes(manga.id)
+        const iniciada = Boolean(manga.openAt)
         const activa = mangaActivaId === manga.id
         const enHorario = !cerrada && mangaEnCurso(manga)
         return (
@@ -198,8 +211,10 @@ function ListaMangas({
               <Texto suave>Esta manga ya está cerrada y no se puede volver a abrir.</Texto>
             ) : activa ? (
               <Boton titulo="Seguir registrando capturas" onPress={() => router.push('/manga')} />
+            ) : iniciada ? (
+              <Boton titulo="Reanudar" onPress={() => onReanudar(manga)} />
             ) : (
-              <Boton titulo="Iniciar manga" onPress={() => onIniciar(manga)} />
+              <Boton titulo="Iniciar" onPress={() => onIniciar(manga)} />
             )}
           </Tarjeta>
         )

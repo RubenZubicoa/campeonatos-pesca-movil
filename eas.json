@@ -7,6 +7,9 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://campeonatos-pesca-back.vercel.app"
+      },
       "ios": {
         "simulator": false
       }
@@ -20,6 +23,9 @@
     },
     "preview": {
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://campeonatos-pesca-back.vercel.app"
+      },
       "android": {
         "buildType": "apk"
       }
@@ -27,6 +33,9 @@
     "production": {
       "autoIncrement": true,
       "credentialsSource": "remote",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://campeonatos-pesca-back.vercel.app"
+      },
       "android": {
         "buildType": "app-bundle"
       },
@@ -38,7 +47,7 @@
   "submit": {
     "production": {
       "ios": {
-         "ascAppId": "6818148402",
+         "ascAppId": "6834068633",
         "appleId": "rubenzubicoatic@gmail.com",
         "ascApiKeyPath": "AuthKey.p8",
         "ascApiKeyId": "5W7L2A2B23",
