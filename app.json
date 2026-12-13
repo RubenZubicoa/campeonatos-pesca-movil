@@ -8,6 +8,7 @@
     "scheme": "campeonatospescamovil",
     "userInterfaceStyle": "dark",
     "ios": {
+      "icon": "./assets/images/icon.png",
       "supportsTablet": true,
       "bundleIdentifier": "com.thelake.campeonatos",
       "infoPlist": {
