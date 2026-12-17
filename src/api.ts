@@ -1,6 +1,6 @@
 import Constants from 'expo-constants'
 import { Platform } from 'react-native'
-import type { Acceso, Captura, Clasificacion, Control, Escenario, MangaResumen } from './types'
+import type { Acceso, Captura, CapturaPequena, Clasificacion, Control, Escenario, MangaResumen } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -50,15 +50,26 @@ export function listarMangas(campeonatoId: string) {
 export function actualizarManga(
   campeonatoId: string,
   mangaId: string,
-  cambios: { openAt?: string | null; closeAt?: string | null },
+  cambios: { participanteId: string; openAt?: string | null; closeAt?: string | null },
 ) {
-  return pedir<{ openAt: string | null; closeAt: string | null }>(
-    `/api/campeonatos/${campeonatoId}/mangas/${mangaId}`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify(cambios),
-    },
-  )
+  return pedir<{
+    asignaciones?: { participanteId: string; openAt?: string | null; closeAt?: string | null }[]
+  }>(`/api/campeonatos/${campeonatoId}/mangas/${mangaId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(cambios),
+  })
+}
+
+export function tiemposDeParticipante(
+  manga: { asignaciones?: { participanteId: string; openAt?: string | null; closeAt?: string | null }[] },
+  participanteId: string,
+  enviado: { openAt?: string | null; closeAt?: string | null },
+) {
+  const asignacion = manga.asignaciones?.find((item) => item.participanteId === participanteId)
+  return {
+    openAt: asignacion && asignacion.openAt !== undefined ? asignacion.openAt : (enviado.openAt ?? null),
+    closeAt: asignacion && asignacion.closeAt !== undefined ? asignacion.closeAt : (enviado.closeAt ?? null),
+  }
 }
 
 export function listarCapturas(campeonatoId: string, filtro: { participanteId: string; mangaId: string }) {
@@ -71,6 +82,21 @@ export function crearCaptura(
   datos: { participanteId: string; mangaId: string; longitud: number; fechaHora: string },
 ) {
   return pedir<Captura>(`/api/campeonatos/${campeonatoId}/capturas`, {
+    method: 'POST',
+    body: JSON.stringify(datos),
+  })
+}
+
+export function listarCapturasPequenas(campeonatoId: string, filtro: { participanteId: string; mangaId: string }) {
+  const params = new URLSearchParams(filtro)
+  return pedir<CapturaPequena[]>(`/api/campeonatos/${campeonatoId}/capturas-pequenas?${params}`)
+}
+
+export function crearCapturaPequena(
+  campeonatoId: string,
+  datos: { participanteId: string; mangaId: string; fechaHora: string },
+) {
+  return pedir<CapturaPequena>(`/api/campeonatos/${campeonatoId}/capturas-pequenas`, {
     method: 'POST',
     body: JSON.stringify(datos),
   })

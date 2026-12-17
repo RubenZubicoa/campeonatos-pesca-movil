@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { actualizarManga, obtenerAcceso } from './api'
+import { AppState } from 'react-native'
+import { actualizarManga, obtenerAcceso, tiemposDeParticipante } from './api'
 import { posteriorA } from './fecha'
 import type { Acceso, MangaAcceso } from './types'
 
@@ -118,12 +119,19 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         if (!acceso) throw new Error('No hay una sesión activa.')
         const manga = buscarManga(acceso, mangaId)
         if (mangaCerrada(manga, mangasCerradas)) {
-          throw new Error('Esta manga ya está cerrada y no se puede volver a abrir.')
+          throw new Error('La organización ha cerrado esta manga.')
         }
         if (!manga.openAt) {
           const openAt = posteriorA(null)
-          const guardada = await actualizarManga(acceso.campeonato.id, mangaId, { openAt })
-          marcarManga(setAcceso, mangaId, { openAt: guardada.openAt ?? openAt, closeAt: null })
+          const guardada = await actualizarManga(acceso.campeonato.id, mangaId, {
+            participanteId: acceso.participante.id,
+            openAt,
+          })
+          marcarManga(
+            setAcceso,
+            mangaId,
+            tiemposDeParticipante(guardada, acceso.participante.id, { openAt, closeAt: null }),
+          )
         }
         await AsyncStorage.setItem(claveManga, mangaId)
         setMangaActivaId(mangaId)
@@ -132,7 +140,7 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         if (!acceso) throw new Error('No hay una sesión activa.')
         const manga = buscarManga(acceso, mangaId)
         if (mangaCerrada(manga, mangasCerradas)) {
-          throw new Error('Esta manga ya está cerrada y no se puede volver a abrir.')
+          throw new Error('La organización ha cerrado esta manga.')
         }
         if (!manga.openAt) {
           throw new Error('Esta manga todavía no se ha iniciado.')
@@ -150,8 +158,11 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         const manga = buscarManga(acceso, mangaActivaId)
         if (!manga.closeAt) {
           const closeAt = posteriorA(manga.openAt)
-          const guardada = await actualizarManga(acceso.campeonato.id, mangaActivaId, { closeAt })
-          marcarManga(setAcceso, mangaActivaId, { closeAt: guardada.closeAt ?? closeAt })
+          const guardada = await actualizarManga(acceso.campeonato.id, mangaActivaId, {
+            participanteId,
+            closeAt,
+          })
+          marcarManga(setAcceso, mangaActivaId, tiemposDeParticipante(guardada, participanteId, { closeAt }))
         }
         const siguiente = [...new Set([...mangasCerradas, mangaActivaId])]
         await guardarCerradas(participanteId, siguiente)
@@ -162,6 +173,49 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     }),
     [acceso, cargando, error, listo, mangaActivaId, mangasCerradas],
   )
+
+  useEffect(() => {
+    const id = acceso?.participante.id
+    if (!id) return
+    const participanteId: string = id
+    let activo = true
+    let enCurso = false
+
+    async function actualizar() {
+      if (enCurso) return
+      enCurso = true
+      try {
+        const datos = await obtenerAcceso(participanteId)
+        if (!activo) return
+        const cerradas = await sincronizarCerradas(participanteId, datos, await leerCerradas(participanteId))
+        if (!activo) return
+        setAcceso(datos)
+        setMangasCerradas(cerradas)
+        setMangaActivaId((actual) => {
+          if (!actual || !mangaBloqueada(datos, actual, cerradas)) return actual
+          void AsyncStorage.removeItem(claveManga)
+          return null
+        })
+      } catch {
+        // Si el refresco falla, se mantiene la sesión que ya había.
+      } finally {
+        enCurso = false
+      }
+    }
+
+    const alCambiar = AppState.addEventListener('change', (estado) => {
+      if (estado === 'active') void actualizar()
+    })
+    const temporizador = setInterval(() => {
+      if (AppState.currentState === 'active') void actualizar()
+    }, 5000)
+
+    return () => {
+      activo = false
+      clearInterval(temporizador)
+      alCambiar.remove()
+    }
+  }, [acceso?.participante.id])
 
   return <Sesion.Provider value={valor}>{children}</Sesion.Provider>
 }
@@ -189,11 +243,9 @@ function mangaBloqueada(acceso: Acceso, mangaId: string, cerradas: string[]) {
 
 async function sincronizarCerradas(participanteId: string, acceso: Acceso, actuales: string[]) {
   const delServidor = acceso.mangas.filter((manga) => manga.closeAt).map((manga) => manga.id)
-  const siguiente = [...new Set([...actuales, ...delServidor])]
-  if (siguiente.length !== actuales.length || siguiente.some((id) => !actuales.includes(id))) {
-    await guardarCerradas(participanteId, siguiente)
-  }
-  return siguiente
+  const iguales = delServidor.length === actuales.length && delServidor.every((id) => actuales.includes(id))
+  if (!iguales) await guardarCerradas(participanteId, delServidor)
+  return delServidor
 }
 
 function marcarManga(

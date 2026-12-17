@@ -10,6 +10,7 @@ export type Campeonato = {
   nombre: string
   fecha: string
   lugar: string
+  medidaMinima: number
 }
 
 export type RangoHorario = {
@@ -63,6 +64,13 @@ export type Captura = {
   participanteId: string
   mangaId: string
   longitud: number
+  fechaHora: string
+}
+
+export type CapturaPequena = {
+  id: string
+  participanteId: string
+  mangaId: string
   fechaHora: string
 }
 

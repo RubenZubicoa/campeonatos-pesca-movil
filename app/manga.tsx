@@ -13,23 +13,41 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import * as ImagePicker from 'expo-image-picker'
-import { crearCaptura, listarCapturas, listarControles, listarMangas, obtenerClasificacion, obtenerEscenario } from '@/src/api'
+import {
+  crearCaptura,
+  crearCapturaPequena,
+  listarCapturas,
+  listarCapturasPequenas,
+  listarControles,
+  listarMangas,
+  obtenerClasificacion,
+  obtenerEscenario,
+} from '@/src/api'
 import { Aviso, Boton, Campo, Kicker, Tarjeta, Texto, Titulo } from '@/src/components/ui'
 import { controlesDelParticipante, nombresDeClasificacion, type ControlesDelParticipante, type PersonaControl } from '@/src/controles'
 import { fechaHoraLocal, rangoDeTurno, textoFechaHora, textoRango } from '@/src/fecha'
 import { fotosDe, guardarFoto } from '@/src/fotos'
 import { useSesion } from '@/src/sesion'
 import { colores, radios } from '@/src/theme'
-import type { Captura } from '@/src/types'
+import type { Captura, CapturaPequena } from '@/src/types'
+
+type CapturaEnManga = {
+  id: string
+  participanteId: string
+  mangaId: string
+  fechaHora: string
+  longitud?: number
+  esT: boolean
+}
 
 export default function MangaScreen() {
   const { listo, acceso, mangaActivaId, mangasCerradas, salirDeManga, cerrarManga } = useSesion()
-  const [capturas, setCapturas] = useState<Captura[]>([])
+  const [capturas, setCapturas] = useState<CapturaEnManga[]>([])
   const [fotos, setFotos] = useState<Record<string, string>>({})
   const [centimetros, setCentimetros] = useState('')
   const [fotoPendiente, setFotoPendiente] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const [guardando, setGuardando] = useState(false)
+  const [guardando, setGuardando] = useState<'captura' | 't' | ''>('')
   const [cerrando, setCerrando] = useState(false)
   const [controles, setControles] = useState<ControlesDelParticipante | null>(null)
   const [cargandoControles, setCargandoControles] = useState(true)
@@ -40,12 +58,22 @@ export default function MangaScreen() {
   useEffect(() => {
     if (!acceso || !manga) return
     let activo = true
-    listarCapturas(acceso.campeonato.id, {
-      participanteId: acceso.participante.id,
-      mangaId: manga.id,
-    })
-      .then(async (lista) => {
+    Promise.all([
+      listarCapturas(acceso.campeonato.id, {
+        participanteId: acceso.participante.id,
+        mangaId: manga.id,
+      }),
+      listarCapturasPequenas(acceso.campeonato.id, {
+        participanteId: acceso.participante.id,
+        mangaId: manga.id,
+      }),
+    ])
+      .then(async ([normales, pequenas]) => {
         if (!activo) return
+        const lista = ordenarCapturas([
+          ...normales.map((captura) => capturaEnLista(captura, false)),
+          ...pequenas.map((captura) => capturaEnLista(captura, true)),
+        ])
         setCapturas(lista)
         setFotos(await fotosDe(lista.map((captura) => captura.id)))
       })
@@ -159,7 +187,11 @@ export default function MangaScreen() {
       setError('Indica la longitud del pez en centímetros.')
       return
     }
-    setGuardando(true)
+    if (esCapturaT(longitud, sesion.campeonato.medidaMinima)) {
+      setError(`Por debajo de ${sesion.campeonato.medidaMinima} cm se añade como captura T, sin centímetros.`)
+      return
+    }
+    setGuardando('captura')
     setError('')
     try {
       const creada = await crearCaptura(sesion.campeonato.id, {
@@ -172,13 +204,35 @@ export default function MangaScreen() {
         const guardada = await guardarFoto(creada.id, fotoPendiente)
         setFotos((actual) => ({ ...actual, [creada.id]: guardada }))
       }
-      setCapturas((actual) => [...actual, creada])
+      setCapturas((actual) => ordenarCapturas([...actual, capturaEnLista(creada, false)]))
       setCentimetros('')
       setFotoPendiente(null)
     } catch (causa: unknown) {
       setError(causa instanceof Error ? causa.message : 'No se ha podido registrar la captura.')
     } finally {
-      setGuardando(false)
+      setGuardando('')
+    }
+  }
+
+  async function registrarT() {
+    setGuardando('t')
+    setError('')
+    try {
+      const creada = await crearCapturaPequena(sesion.campeonato.id, {
+        participanteId: sesion.participante.id,
+        mangaId: mangaActiva.id,
+        fechaHora: fechaHoraLocal(),
+      })
+      if (fotoPendiente) {
+        const guardada = await guardarFoto(creada.id, fotoPendiente)
+        setFotos((actual) => ({ ...actual, [creada.id]: guardada }))
+      }
+      setCapturas((actual) => ordenarCapturas([...actual, capturaEnLista(creada, true)]))
+      setFotoPendiente(null)
+    } catch (causa: unknown) {
+      setError(causa instanceof Error ? causa.message : 'No se ha podido registrar la captura T.')
+    } finally {
+      setGuardando('')
     }
   }
 
@@ -255,6 +309,11 @@ export default function MangaScreen() {
           <Tarjeta estilo={estilos.formulario}>
             <Text style={estilos.bloque}>Registrar captura</Text>
             <Texto suave>Solo tienes que indicar los centímetros. La fecha y la hora se guardan solas.</Texto>
+            <Texto suave>
+              {sesion.campeonato.medidaMinima > 0
+                ? `Por debajo de ${sesion.campeonato.medidaMinima} cm se añade como captura T, sin centímetros.`
+                : 'Una captura T se añade sin centímetros.'}
+            </Texto>
             <Campo
               etiqueta="Centímetros"
               value={centimetros}
@@ -278,7 +337,19 @@ export default function MangaScreen() {
             )}
 
             <Aviso>{error}</Aviso>
-            <Boton titulo="Guardar captura" onPress={() => void registrar()} cargando={guardando} />
+            <Boton
+              titulo="Guardar captura"
+              onPress={() => void registrar()}
+              cargando={guardando === 'captura'}
+              disabled={guardando === 't'}
+            />
+            <Boton
+              titulo="Añadir captura T"
+              variante="secundario"
+              onPress={() => void registrarT()}
+              cargando={guardando === 't'}
+              disabled={guardando === 'captura'}
+            />
           </Tarjeta>
 
           <View style={estilos.lista}>
@@ -292,7 +363,7 @@ export default function MangaScreen() {
                 <Tarjeta key={captura.id} estilo={estilos.captura}>
                   {fotos[captura.id] && <Image source={{ uri: fotos[captura.id] }} style={estilos.mini} />}
                   <View style={estilos.flex}>
-                    <Text style={estilos.medida}>{captura.longitud} cm</Text>
+                    <Text style={estilos.medida}>{captura.esT ? 'T' : `${captura.longitud} cm`}</Text>
                     <Texto suave>{textoFechaHora(captura.fechaHora)}</Texto>
                   </View>
                 </Tarjeta>
@@ -306,6 +377,25 @@ export default function MangaScreen() {
       </KeyboardAvoidingView>
     </SafeAreaView>
   )
+}
+
+function esCapturaT(longitud: number, medidaMinima: number) {
+  return medidaMinima > 0 && longitud < medidaMinima
+}
+
+function capturaEnLista(captura: Captura | CapturaPequena, esT: boolean): CapturaEnManga {
+  return {
+    id: captura.id,
+    participanteId: captura.participanteId,
+    mangaId: captura.mangaId,
+    fechaHora: captura.fechaHora,
+    longitud: 'longitud' in captura ? captura.longitud : undefined,
+    esT,
+  }
+}
+
+function ordenarCapturas(lista: CapturaEnManga[]) {
+  return [...lista].sort((a, b) => a.fechaHora.localeCompare(b.fechaHora) || a.id.localeCompare(b.id))
 }
 
 function BloqueControl({

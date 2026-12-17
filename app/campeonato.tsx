@@ -208,7 +208,7 @@ function ListaMangas({
             </Texto>
             <ResumenControl control={controlesPorManga[manga.id]} listo={controlesListos} />
             {cerrada ? (
-              <Texto suave>Esta manga ya está cerrada y no se puede volver a abrir.</Texto>
+              <Texto suave>La organización ha cerrado esta manga.</Texto>
             ) : activa ? (
               <Boton titulo="Seguir registrando capturas" onPress={() => router.push('/manga')} />
             ) : iniciada ? (
