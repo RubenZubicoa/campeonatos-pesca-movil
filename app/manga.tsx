@@ -1,5 +1,5 @@
-import { Redirect, router } from 'expo-router'
-import { useEffect, useState } from 'react'
+import { Redirect, router, useFocusEffect } from 'expo-router'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Image,
@@ -29,7 +29,7 @@ import { fechaHoraLocal, rangoDeTurno, textoFechaHora, textoRango } from '@/src/
 import { fotosDe, guardarFoto } from '@/src/fotos'
 import { useSesion } from '@/src/sesion'
 import { colores, radios } from '@/src/theme'
-import type { Captura, CapturaPequena } from '@/src/types'
+import type { Acceso, Captura, CapturaPequena, MangaAcceso } from '@/src/types'
 
 type CapturaEnManga = {
   id: string
@@ -38,6 +38,25 @@ type CapturaEnManga = {
   fechaHora: string
   longitud?: number
   esT: boolean
+}
+
+async function leerControlesManga(actual: Acceso, manga: MangaAcceso) {
+  const [lista, mangas, escenario, clasificacion] = await Promise.all([
+    listarControles(actual.campeonato.id, manga.id),
+    listarMangas(actual.campeonato.id),
+    obtenerEscenario(actual.campeonato.id),
+    obtenerClasificacion(actual.campeonato.id),
+  ])
+  const asignaciones = mangas.find((item) => item.id === manga.id)?.asignaciones ?? []
+  return controlesDelParticipante({
+    participanteId: actual.participante.id,
+    tramo: manga.asignacion.tramo,
+    turno: manga.asignacion.turno,
+    controles: lista,
+    asignaciones,
+    tramos: escenario.tramos,
+    nombres: nombresDeClasificacion(clasificacion),
+  })
 }
 
 export default function MangaScreen() {
@@ -54,6 +73,11 @@ export default function MangaScreen() {
   const [errorControles, setErrorControles] = useState('')
 
   const manga = acceso?.mangas.find((item) => item.id === mangaActivaId) ?? null
+  const accesoRef = useRef(acceso)
+  const mangaRef = useRef(manga)
+  const generacion = useRef(0)
+  accesoRef.current = acceso
+  mangaRef.current = manga
 
   useEffect(() => {
     if (!acceso || !manga) return
@@ -85,44 +109,33 @@ export default function MangaScreen() {
     }
   }, [acceso, manga])
 
-  useEffect(() => {
-    if (!acceso || !manga) return
-    let activo = true
-    setCargandoControles(true)
-    Promise.all([
-      listarControles(acceso.campeonato.id, manga.id),
-      listarMangas(acceso.campeonato.id),
-      obtenerEscenario(acceso.campeonato.id),
-      obtenerClasificacion(acceso.campeonato.id),
-    ])
-      .then(([lista, mangas, escenario, clasificacion]) => {
-        if (!activo) return
-        const asignaciones = mangas.find((item) => item.id === manga.id)?.asignaciones ?? []
-        setControles(
-          controlesDelParticipante({
-            participanteId: acceso.participante.id,
-            tramo: manga.asignacion.tramo,
-            turno: manga.asignacion.turno,
-            controles: lista,
-            asignaciones,
-            tramos: escenario.tramos,
-            nombres: nombresDeClasificacion(clasificacion),
-          }),
-        )
-        setErrorControles('')
-      })
-      .catch((causa: unknown) => {
-        if (!activo) return
-        setControles(null)
-        setErrorControles(causa instanceof Error ? causa.message : 'No se han podido cargar los controles.')
-      })
-      .finally(() => {
-        if (activo) setCargandoControles(false)
-      })
-    return () => {
-      activo = false
-    }
-  }, [acceso, manga])
+  useFocusEffect(
+    useCallback(() => {
+      const actual = accesoRef.current
+      const mangaActual = mangaRef.current
+      if (!actual || !mangaActual) return undefined
+      const generacionActual = ++generacion.current
+      let vigente = true
+      setCargandoControles(true)
+      setErrorControles('')
+      leerControlesManga(actual, mangaActual)
+        .then((detalle) => {
+          if (!vigente || generacion.current !== generacionActual) return
+          setControles(detalle)
+          setErrorControles('')
+          setCargandoControles(false)
+        })
+        .catch((causa: unknown) => {
+          if (!vigente || generacion.current !== generacionActual) return
+          setControles(null)
+          setErrorControles(causa instanceof Error ? causa.message : 'No se han podido cargar los controles.')
+          setCargandoControles(false)
+        })
+      return () => {
+        vigente = false
+      }
+    }, [acceso?.campeonato.id, acceso?.participante.id, manga?.id]),
+  )
 
   if (!listo) return null
   if (!acceso) return <Redirect href="/" />
