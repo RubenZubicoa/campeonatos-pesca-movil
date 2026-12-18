@@ -1,5 +1,5 @@
-import { Redirect, router } from 'expo-router'
-import { useCallback, useEffect, useState } from 'react'
+import { Redirect, router, useFocusEffect } from 'expo-router'
+import { useCallback, useRef, useState } from 'react'
 import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { listarControles, listarMangas, obtenerClasificacion, obtenerEscenario } from '@/src/api'
@@ -9,11 +9,40 @@ import { controlesDelParticipante, nombresDeClasificacion, type ControlesDelPart
 import { mangaEnCurso, rangoDeTurno, textoRango } from '@/src/fecha'
 import { useSesion } from '@/src/sesion'
 import { colores, radios } from '@/src/theme'
-import type { Clasificacion, Escenario, MangaAcceso } from '@/src/types'
+import type { Acceso, Clasificacion, Escenario, MangaAcceso } from '@/src/types'
 
 type Seccion = 'mangas' | 'escenario' | 'clasificacion'
 
 const mostrarClasificacion = false
+
+type DetalleCampeonato = {
+  escenario: Escenario
+  clasificacion: Clasificacion
+  porManga: Record<string, ControlesDelParticipante>
+}
+
+async function leerDetalle(actual: Acceso): Promise<DetalleCampeonato> {
+  const [escenario, clasificacion, controles, mangas] = await Promise.all([
+    obtenerEscenario(actual.campeonato.id),
+    obtenerClasificacion(actual.campeonato.id),
+    listarControles(actual.campeonato.id),
+    listarMangas(actual.campeonato.id),
+  ])
+  const nombres = nombresDeClasificacion(clasificacion)
+  const porManga: Record<string, ControlesDelParticipante> = {}
+  for (const manga of actual.mangas) {
+    porManga[manga.id] = controlesDelParticipante({
+      participanteId: actual.participante.id,
+      tramo: manga.asignacion.tramo,
+      turno: manga.asignacion.turno,
+      controles: controles.filter((control) => control.mangaId === manga.id),
+      asignaciones: mangas.find((item) => item.id === manga.id)?.asignaciones ?? [],
+      tramos: escenario.tramos,
+      nombres,
+    })
+  }
+  return { escenario, clasificacion, porManga }
+}
 
 export default function CampeonatoScreen() {
   const { listo, acceso, mangaActivaId, mangasCerradas, recargar, salir, iniciarManga, reanudarManga } = useSesion()
@@ -24,53 +53,43 @@ export default function CampeonatoScreen() {
   const [controlesListos, setControlesListos] = useState(false)
   const [error, setError] = useState('')
   const [refrescando, setRefrescando] = useState(false)
+  const accesoRef = useRef(acceso)
+  const generacion = useRef(0)
+  accesoRef.current = acceso
+  const campeonatoId = acceso?.campeonato.id
+  const participanteId = acceso?.participante.id
 
-  const cargar = useCallback(async () => {
-    if (!acceso) return
-    const [escenarioCargado, clasificacionCargada, controles, mangas] = await Promise.all([
-      obtenerEscenario(acceso.campeonato.id),
-      obtenerClasificacion(acceso.campeonato.id),
-      listarControles(acceso.campeonato.id),
-      listarMangas(acceso.campeonato.id),
-    ])
-    const nombres = nombresDeClasificacion(clasificacionCargada)
-    const porManga: Record<string, ControlesDelParticipante> = {}
-    for (const manga of acceso.mangas) {
-      porManga[manga.id] = controlesDelParticipante({
-        participanteId: acceso.participante.id,
-        tramo: manga.asignacion.tramo,
-        turno: manga.asignacion.turno,
-        controles: controles.filter((control) => control.mangaId === manga.id),
-        asignaciones: mangas.find((item) => item.id === manga.id)?.asignaciones ?? [],
-        tramos: escenarioCargado.tramos,
-        nombres,
-      })
-    }
-    setEscenario(escenarioCargado)
-    setClasificacion(clasificacionCargada)
-    setControlesPorManga(porManga)
+  const publicarDetalle = useCallback((detalle: DetalleCampeonato, generacionActual: number) => {
+    if (generacion.current !== generacionActual) return false
+    setEscenario(detalle.escenario)
+    setClasificacion(detalle.clasificacion)
+    setControlesPorManga(detalle.porManga)
     setControlesListos(true)
-  }, [acceso])
+    setError('')
+    return true
+  }, [])
 
-  useEffect(() => {
-    setControlesListos(false)
-    setControlesPorManga({})
-  }, [acceso?.participante.id])
-
-  useEffect(() => {
-    if (!acceso) return
-    let activo = true
-    cargar()
-      .then(() => {
-        if (activo) setError('')
-      })
-      .catch((causa: unknown) => {
-        if (activo) setError(causa instanceof Error ? causa.message : 'No se ha podido cargar el campeonato.')
-      })
-    return () => {
-      activo = false
-    }
-  }, [acceso, cargar])
+  useFocusEffect(
+    useCallback(() => {
+      const actual = accesoRef.current
+      if (!actual) return undefined
+      const generacionActual = ++generacion.current
+      let vigente = true
+      setControlesListos(false)
+      setControlesPorManga({})
+      leerDetalle(actual)
+        .then((detalle) => {
+          if (vigente) publicarDetalle(detalle, generacionActual)
+        })
+        .catch((causa: unknown) => {
+          if (!vigente || generacion.current !== generacionActual) return
+          setError(causa instanceof Error ? causa.message : 'No se ha podido cargar el campeonato.')
+        })
+      return () => {
+        vigente = false
+      }
+    }, [campeonatoId, participanteId, publicarDetalle]),
+  )
 
   if (!listo) return null
   if (!acceso) return <Redirect href="/" />
@@ -79,7 +98,6 @@ export default function CampeonatoScreen() {
     setRefrescando(true)
     try {
       await recargar()
-      await cargar()
       setError('')
     } catch (causa: unknown) {
       setError(causa instanceof Error ? causa.message : 'No se ha podido actualizar el campeonato.')
