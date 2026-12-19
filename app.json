@@ -2,7 +2,7 @@
   "expo": {
     "name": "The Lake",
     "slug": "campeonatos-pesca-movil",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "campeonatospescamovil",
@@ -13,6 +13,22 @@
       "bundleIdentifier": "com.thelake.campeonatos",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1", "0A2A.1", "3B52.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": ["E174.1", "85F4.1"]
+          }
+        ]
       }
     },
     "android": {
@@ -23,9 +39,6 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "permissions": [
-        "android.permission.RECORD_AUDIO"
-      ],
       "package": "com.thelake.campeonatos"
     },
     "web": {
@@ -47,7 +60,8 @@
         "expo-image-picker",
         {
           "photosPermission": "La app necesita tus fotos para adjuntar la captura.",
-          "cameraPermission": "La app necesita la cámara para fotografiar la captura."
+          "cameraPermission": "La app necesita la cámara para fotografiar la captura.",
+          "microphonePermission": false
         }
       ]
     ],

@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { SaveFormat, manipulateAsync } from 'expo-image-manipulator'
+import { File } from 'expo-file-system'
 
 const clave = 'thelake-fotos'
 
@@ -15,12 +15,8 @@ async function mapa() {
 }
 
 export async function guardarFoto(capturaId: string, uri: string) {
-  const procesada = await manipulateAsync(uri, [{ resize: { width: 900 } }], {
-    compress: 0.65,
-    format: SaveFormat.JPEG,
-    base64: true,
-  })
-  const dataUrl = procesada.base64 ? `data:image/jpeg;base64,${procesada.base64}` : procesada.uri
+  const base64 = await new File(uri).base64()
+  const dataUrl = `data:${mimeDe(uri)};base64,${base64}`
   const fotos = await mapa()
   fotos[capturaId] = dataUrl
   await AsyncStorage.setItem(clave, JSON.stringify(fotos))
@@ -34,4 +30,12 @@ export async function fotosDe(ids: string[]) {
     if (fotos[id]) salida[id] = fotos[id]
   }
   return salida
+}
+
+function mimeDe(uri: string) {
+  const ruta = uri.split('?')[0].toLowerCase()
+  if (ruta.endsWith('.png')) return 'image/png'
+  if (ruta.endsWith('.webp')) return 'image/webp'
+  if (ruta.endsWith('.heic') || ruta.endsWith('.heif')) return 'image/heic'
+  return 'image/jpeg'
 }

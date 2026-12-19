@@ -173,9 +173,10 @@ export default function MangaScreen() {
       return
     }
     const resultado = await ImagePicker.launchCameraAsync({
-      quality: 0.7,
+      quality: 0.5,
       allowsEditing: true,
       aspect: [4, 3],
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
     })
     if (!resultado.canceled) setFotoPendiente(resultado.assets[0]?.uri ?? null)
   }
@@ -187,9 +188,10 @@ export default function MangaScreen() {
       return
     }
     const resultado = await ImagePicker.launchImageLibraryAsync({
-      quality: 0.7,
+      quality: 0.5,
       allowsEditing: true,
       aspect: [4, 3],
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
     })
     if (!resultado.canceled) setFotoPendiente(resultado.assets[0]?.uri ?? null)
   }
